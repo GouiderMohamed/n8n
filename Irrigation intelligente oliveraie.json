@@ -1,0 +1,379 @@
+{
+  "name": "Irrigation intelligente oliveraie",
+  "nodes": [
+    {
+      "parameters": {
+        "topics": "oliveraie/esp32/data",
+        "options": {
+          "jsonParseBody": true,
+          "onlyMessage": true
+        }
+      },
+      "id": "67a8fbb0-9b03-40be-afcc-8a629956eae9",
+      "name": "MQTT Trigger",
+      "type": "n8n-nodes-base.mqttTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        192
+      ],
+      "credentials": {
+        "mqtt": {
+          "id": "hb0cGKqyrWLJZIff",
+          "name": "MQTT account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.openweathermap.org/data/2.5/forecast?q=Mahdia,TN&units=metric&cnt=2&appid=YOUR_OPENWEATHERMAP_API_KEY",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openWeatherMapApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "El Hencha,TN"
+            },
+            {
+              "name": "units",
+              "value": "metric"
+            },
+            {
+              "name": "cnt",
+              "value": "2"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e7cecd3f-57a7-45a9-a726-3afbef01924e",
+      "name": "Météo OpenWeatherMap",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        192
+      ],
+      "credentials": {
+        "openWeatherMapApi": {
+          "id": "j4jCRzk03NXopvRQ",
+          "name": "OpenWeatherMap account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Données capteur sol :\n- Zone : {{ $('MQTT Trigger').item.json['0'].zone }}\n- Humidité actuelle : {{ $('MQTT Trigger').item.json['0'].humidite_sol }} %\n- Température du sol : {{ $('MQTT Trigger').item.json['0'].temp_sol }} °C\n\nPrévisions météo (3h et 6h) :\n{{ JSON.stringify($('Météo OpenWeatherMap').first().json.list) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Tu es un ingénieur agronome spécialisé dans l'irrigation de précision des jeunes oliviers en zone semi-aride. Analyse l'humidité du sol (seuil optimal 40%-60%), la température du sol et les prévisions météo 3h-6h. Si l'humidité est inférieure à 35%, active la pompe. Si une pluie est prévue (pop > 0.5 ou présence de rain), réduis la durée à 3-7 minutes maximum pour éviter le stress hydrique avant la pluie. Sinon, arrose entre 15 et 25 minutes. Réponds UNIQUEMENT avec un objet JSON strict sans balises markdown : {\"action\": \"ON\" ou \"OFF\", \"duree_min\": entier, \"raisonnement\": \"explication courte en français\", \"resume_email\": \"paragraphe clair pour le rapport email\"}."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "id": "fde845fe-e2dc-4321-954a-82515e1cc034",
+      "name": "Agent Agronome Gemini",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        448,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "aa69a59d-370f-4451-babe-62859d45a3e0",
+      "name": "Google Gemini",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        528,
+        416
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "H13CfZFif8rE1GXX",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawSensor = $('MQTT Trigger').first().json || {};\nconst sensor = rawSensor['0'] || rawSensor;\nconst forecast = ($('Météo OpenWeatherMap').first().json || {}).list || [];\nconst pops = forecast.map(f => Number(f.pop) || 0);\nconst probabilite_pluie = pops.length ? Math.max(...pops) : 0;\n\nconst base = {\n  zone: sensor.zone ?? null,\n  humidite_sol: sensor.humidite_sol ?? null,\n  temp_sol: sensor.temp_sol ?? null,\n  probabilite_pluie,\n};\n\nlet result;\ntry {\n  const raw = String($input.first().json.text ?? '');\n  const cleaned = raw.replace(/\\x60\\x60\\x60(?:json)?/gi, '').trim();\n  const parsed = JSON.parse(cleaned);\n  const action = String(parsed.action).toUpperCase() === 'ON' ? 'ON' : 'OFF';\n  const duree = Math.max(0, Math.round(Number(parsed.duree_min)));\n  if (!Number.isFinite(duree)) throw new Error('duree_min invalide');\n  result = {\n    action,\n    duree_min: action === 'ON' ? duree : 0,\n    raisonnement: String(parsed.raisonnement ?? ''),\n    resume_email: String(parsed.resume_email ?? ''),\n  };\n} catch (e) {\n  result = {\n    action: 'OFF',\n    duree_min: 0,\n    raisonnement: 'Erreur de parsing de la réponse IA, arrêt par sécurité.',\n    resume_email: 'La réponse de l\\'IA n\\'a pas pu être interprétée. Par sécurité, la pompe reste à l\\'arrêt.',\n  };\n}\nreturn [{ json: { ...base, ...result } }];"
+      },
+      "id": "766bf48b-eb25-4c98-b615-81feecb84d0d",
+      "name": "Nettoyer et parser la décision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "topic": "oliveraie/esp32/cmd",
+        "sendInputData": false,
+        "message": "={\"action\": \"{{ $json.action }}\", \"duree_min\": {{ $json.duree_min }}}",
+        "options": {}
+      },
+      "id": "2e96d689-efd0-4d9c-bca2-9522e7bb31a3",
+      "name": "Publier commande pompe",
+      "type": "n8n-nodes-base.mqtt",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        0
+      ],
+      "credentials": {
+        "mqtt": {
+          "id": "hb0cGKqyrWLJZIff",
+          "name": "MQTT account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "gouidermohamed614@gmail.com",
+        "subject": "=Irrigation {{ $json.zone }} : pompe {{ $json.action }} ({{ $json.duree_min }} min)",
+        "message": "=<h3>Rapport d'irrigation - {{ $('MQTT Trigger').item.json['0'].zone }}</h3>\n<ul>\n  <li>Humidité du sol : {{ $('MQTT Trigger').item.json['0'].humidite_sol }} %</li>\n  <li>Température du sol : {{ $('MQTT Trigger').item.json['0'].temp_sol }} °C</li>\n  <li>Probabilité de pluie (3h) : {{ Math.round($('Météo OpenWeatherMap').first().json.list[0].pop * 100) }} %</li>\n  <li>Décision pompe : <b>{{ $json.action }}</b> - {{ $json.duree_min }} min</li>\n</ul>\n<p>{{ $json.resume_email }}</p>",
+        "options": {}
+      },
+      "id": "d511685d-e6c8-4600-88b9-cffe4dd2df08",
+      "name": "Envoyer rapport email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1024,
+        192
+      ],
+      "webhookId": "866a26dc-d9db-48b6-b450-a833b59fc58b",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "aeBGVjm9cxjlbPIS",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "name",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "name",
+          "value": "irrigation_logs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "zone": "={{ $json.zone }}",
+            "humidite_sol": "={{ $json.humidite_sol }}",
+            "temp_sol": "={{ $json.temp_sol }}",
+            "probabilite_pluie": "={{ $json.probabilite_pluie }}",
+            "action_pompe": "={{ $json.action }}",
+            "duree_min": "={{ $json.duree_min }}",
+            "raisonnement_ia": "={{ $json.raisonnement }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "zone",
+              "displayName": "zone",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "humidite_sol",
+              "displayName": "humidite_sol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "temp_sol",
+              "displayName": "temp_sol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "probabilite_pluie",
+              "displayName": "probabilite_pluie",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "action_pompe",
+              "displayName": "action_pompe",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "duree_min",
+              "displayName": "duree_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "raisonnement_ia",
+              "displayName": "raisonnement_ia",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "f4efc0e9-3590-448f-ad54-4980283e7848",
+      "name": "Insérer log irrigation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1024,
+        384
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "dXt0n7eC3ZHJHg0c",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "MQTT Trigger": {
+      "main": [
+        [
+          {
+            "node": "Météo OpenWeatherMap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Météo OpenWeatherMap": {
+      "main": [
+        [
+          {
+            "node": "Agent Agronome Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent Agronome Gemini": {
+      "main": [
+        [
+          {
+            "node": "Nettoyer et parser la décision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent Agronome Gemini",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nettoyer et parser la décision": {
+      "main": [
+        [
+          {
+            "node": "Publier commande pompe",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Envoyer rapport email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Insérer log irrigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "61c02031-c0af-472c-a2eb-13594f0c5285",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0627cd5ef5da259981b9be7ab939d48f884f61d6a8922353aa44081dfe7bfbeb"
+  },
+  "nodeGroups": [],
+  "id": "JDwwBA8P2EqSm0W9",
+  "tags": []
+}
